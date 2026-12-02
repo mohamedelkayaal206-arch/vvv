@@ -1,0 +1,370 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>الكيال شات</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Readex+Pro:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+
+  <!-- تطبيق الموبايل (PWA) -->
+  <link rel="manifest" href="/manifest.json" />
+  <meta name="theme-color" content="#8b5cf6" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black" />
+  <meta name="apple-mobile-web-app-title" content="الكيال" />
+  <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png" />
+  <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
+</head>
+<body>
+  <div id="offline" class="banner hidden">مفيش اتصال بالإنترنت</div>
+
+  <main class="auth-page">
+    <div class="card">
+      <div class="brand">
+        <img class="logo" src="/assets/logo.jpg" alt="الكيال شات" width="72" height="72" decoding="async" />
+        <h1>الكيال شات</h1>
+      </div>
+
+      <!-- تسجيل الدخول / إنشاء حساب -->
+      <section id="view-auth">
+        <div class="seg">
+          <button type="button" class="seg-btn active" data-tab="login">تسجيل الدخول</button>
+          <button type="button" class="seg-btn" data-tab="signup">إنشاء حساب</button>
+        </div>
+
+        <form id="login-form" class="form" novalidate>
+          <!-- الدخول بالبصمة: بيظهر بس لو الجهاز بيدعمها -->
+          <button id="passkey-login-btn" class="btn secondary hidden" type="button">🔐 دخول بالبصمة</button>
+          <p id="passkey-or" class="hint passkey-or hidden">أو اكتب اسم المستخدم وكلمة السر</p>
+          <label>
+            اسم المستخدم
+            <input id="login-username" type="text" dir="ltr" autocomplete="username" autocapitalize="none" spellcheck="false" />
+          </label>
+          <label>
+            كلمة السر
+            <input id="login-password" type="password" dir="ltr" autocomplete="current-password" />
+          </label>
+          <p id="login-error" class="error" role="alert"></p>
+          <button id="login-btn" class="btn" type="submit">دخول</button>
+          <button id="goto-forgot" class="link" type="button">نسيت كلمة السر؟</button>
+        </form>
+
+        <form id="signup-form" class="form hidden" novalidate>
+          <label>
+            اسم المستخدم
+            <input id="signup-username" type="text" dir="ltr" autocomplete="username" autocapitalize="none" spellcheck="false" />
+          </label>
+          <p class="hint">من 3 لـ 20 حرف إنجليزي صغير، أرقام، _ أو .</p>
+          <label>
+            رقم التليفون
+            <input id="signup-phone" type="tel" dir="ltr" inputmode="tel" autocomplete="tel" placeholder="01xxxxxxxxx" />
+          </label>
+          <label>
+            كلمة السر
+            <input id="signup-password" type="password" dir="ltr" autocomplete="new-password" />
+          </label>
+          <p class="hint">6 حروف على الأقل</p>
+          <p id="signup-error" class="error" role="alert"></p>
+          <button id="signup-btn" class="btn" type="submit">إنشاء الحساب</button>
+        </form>
+      </section>
+
+      <!-- نسيت كلمة السر -->
+      <section id="view-forgot" class="hidden">
+        <button type="button" class="link" data-back>رجوع</button>
+        <h2>نسيت كلمة السر</h2>
+        <p class="hint">اكتب رقم التليفون وكود الاسترجاع، وبعدين كلمة السر الجديدة.</p>
+        <form id="forgot-form" class="form" novalidate>
+          <label>
+            رقم التليفون
+            <input id="forgot-phone" type="tel" dir="ltr" inputmode="tel" autocomplete="tel" placeholder="01xxxxxxxxx" />
+          </label>
+          <label>
+            كود الاسترجاع
+            <input id="forgot-code" type="text" dir="ltr" autocomplete="off" spellcheck="false" placeholder="XXXXX-XXXXX" />
+          </label>
+          <label>
+            كلمة السر الجديدة
+            <input id="forgot-password" type="password" dir="ltr" autocomplete="new-password" />
+          </label>
+          <p id="forgot-error" class="error" role="alert"></p>
+          <button id="forgot-btn" class="btn" type="submit">تغيير كلمة السر</button>
+        </form>
+      </section>
+
+      <!-- كود الاسترجاع -->
+      <section id="view-recovery" class="hidden">
+        <h2>كود الاسترجاع</h2>
+        <p class="hint">ده الكود الوحيد اللي هيرجعلك حسابك لو نسيت كلمة السر. احفظه في مكان آمن.</p>
+        <div id="recovery-code" class="code-box"></div>
+        <div class="form">
+          <button id="copy-code" class="btn secondary" type="button">نسخ الكود</button>
+          <label class="check">
+            <input id="code-saved" type="checkbox" />
+            حفظت الكود في مكان آمن
+          </label>
+          <button id="recovery-continue" class="btn" type="button" disabled>متابعة</button>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <script type="module">
+    import {
+      auth, db, persistenceReady, api, friendlyError, setBusy, watchConnection,
+      normalizeUsername, normalizePhone, isValidUsername, emailFor, colorFor,
+      PHONE_RE, USERNAME_HINT, AppError,
+    } from "./firebase.js";
+    import {
+      createUserWithEmailAndPassword, signInWithEmailAndPassword, deleteUser, signOut,
+    } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
+    import { passkeySupported, loginWithPasskey } from "./passkey.js";
+    import {
+      doc, getDoc, writeBatch, serverTimestamp,
+    } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
+
+    const $ = (id) => document.getElementById(id);
+    const VIEWS = { auth: $("view-auth"), forgot: $("view-forgot"), recovery: $("view-recovery") };
+    let afterRecovery = "login"; // "chat" = ادخل الشات، "login" = ارجع لتسجيل الدخول
+
+    await persistenceReady;
+    watchConnection($("offline"));
+
+    // زرار الدخول بالبصمة بيظهر بس لو الجهاز بيدعمها. من غير await، عشان ميأخرش تسجيل مستمعي الأزرار تحت
+    passkeySupported().then((ok) => {
+      if (!ok) return;
+      $("passkey-login-btn").classList.remove("hidden");
+      $("passkey-or").classList.remove("hidden");
+    });
+
+    // ====== التنقل ======
+    function showView(name) {
+      for (const [key, el] of Object.entries(VIEWS)) el.classList.toggle("hidden", key !== name);
+    }
+
+    function switchTab(tab) {
+      document.querySelectorAll(".seg-btn").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
+      $("login-form").classList.toggle("hidden", tab !== "login");
+      $("signup-form").classList.toggle("hidden", tab !== "signup");
+      showView("auth");
+    }
+
+    document.querySelectorAll(".seg-btn").forEach((b) =>
+      b.addEventListener("click", () => switchTab(b.dataset.tab))
+    );
+    $("goto-forgot").addEventListener("click", () => showView("forgot"));
+    document.querySelector("[data-back]").addEventListener("click", () => switchTab("login"));
+
+    // ====== كود الاسترجاع ======
+    function showRecovery(code, next) {
+      afterRecovery = next;
+      $("recovery-code").textContent = code;
+      $("code-saved").checked = false;
+      $("recovery-continue").disabled = true;
+      $("recovery-continue").textContent = next === "chat" ? "ادخل الشات" : "ارجع لتسجيل الدخول";
+      $("copy-code").textContent = "نسخ الكود";
+      showView("recovery");
+    }
+
+    // لازم يتنادى بعد دخول بالباسورد على طول، عشان السيرفر بيقبل الطلب من تسجيل حديث بس
+    async function issueRecoveryCode(user, next) {
+      const token = await user.getIdToken();
+      const { code } = await api("/api/recovery-code", { method: "POST", token });
+      showRecovery(code, next);
+    }
+
+    $("code-saved").addEventListener("change", (e) => {
+      $("recovery-continue").disabled = !e.target.checked;
+    });
+
+    $("copy-code").addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText($("recovery-code").textContent);
+        $("copy-code").textContent = "اتنسخ ✓";
+      } catch {
+        $("copy-code").textContent = "انسخه بإيدك";
+      }
+    });
+
+    $("recovery-continue").addEventListener("click", async () => {
+      if (afterRecovery === "chat") {
+        location.href = "chat.html";
+        return;
+      }
+      await signOut(auth).catch(() => {});
+      switchTab("login");
+    });
+
+    // ====== تسجيل الدخول ======
+    $("login-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const err = $("login-error");
+      err.textContent = "";
+
+      const username = normalizeUsername($("login-username").value);
+      const password = $("login-password").value;
+      if (!isValidUsername(username)) {
+        err.textContent = USERNAME_HINT;
+        return;
+      }
+      if (!password) {
+        err.textContent = "اكتب كلمة السر";
+        return;
+      }
+
+      setBusy($("login-btn"), true);
+      try {
+        const cred = await signInWithEmailAndPassword(auth, emailFor(username), password);
+        const snap = await getDoc(doc(db, "users", username));
+        if (!snap.exists() || snap.data().uid !== cred.user.uid) {
+          await signOut(auth);
+          throw new AppError("الحساب ده مش مكتمل، اعمل حساب جديد باسم تاني");
+        }
+        if (snap.data().recoverySetAt) {
+          location.href = "chat.html";
+        } else {
+          // حساب قديم من غير كود استرجاع: نعمله دلوقتي
+          await issueRecoveryCode(cred.user, "chat");
+        }
+      } catch (error) {
+        err.textContent = friendlyError(error);
+      } finally {
+        setBusy($("login-btn"), false);
+      }
+    });
+
+    // ====== الدخول بالبصمة ======
+    $("passkey-login-btn").addEventListener("click", async () => {
+      const err = $("login-error");
+      err.textContent = "";
+      setBusy($("passkey-login-btn"), true);
+      try {
+        await loginWithPasskey();
+        location.href = "chat.html";
+      } catch (error) {
+        err.textContent = friendlyError(error, "مقدرتش أدخلك بالبصمة، جرب كلمة السر");
+      } finally {
+        setBusy($("passkey-login-btn"), false);
+      }
+    });
+
+    // ====== إنشاء حساب ======
+    async function saveNewUser(user, username, phone) {
+      // بيانات المستخدم وربط الرقم في batch واحدة. القواعد بتمنع تكرار الرقم أو اسم المستخدم
+      const batch = writeBatch(db);
+      // الرقم مش بيتكتب في users (ده بيتقري من أي مستخدم مسجّل). بيتكتب في phones بس
+      batch.set(doc(db, "users", username), {
+        username,
+        uid: user.uid,
+        role: "user",
+        avatarColor: colorFor(username),
+        displayName: username,
+        photoURL: null,
+        createdAt: serverTimestamp(),
+        lastSeen: serverTimestamp(),
+      });
+      batch.set(doc(db, "phones", phone), { username, uid: user.uid });
+      await batch.commit();
+    }
+
+    $("signup-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const err = $("signup-error");
+      err.textContent = "";
+
+      const username = normalizeUsername($("signup-username").value);
+      const phone = normalizePhone($("signup-phone").value);
+      const password = $("signup-password").value;
+
+      if (!isValidUsername(username)) {
+        err.textContent = USERNAME_HINT;
+        return;
+      }
+      if (!PHONE_RE.test(phone)) {
+        err.textContent = "رقم التليفون لازم يكون 11 رقم ويبدأ بـ 010 أو 011 أو 012 أو 015";
+        return;
+      }
+      if (password.length < 6) {
+        err.textContent = "كلمة السر لازم تكون 6 حروف على الأقل";
+        return;
+      }
+
+      setBusy($("signup-btn"), true);
+      try {
+        // 1) حساب الدخول. لو اسم المستخدم متاخد، فايربيس بيرفض لوحده
+        const { user } = await createUserWithEmailAndPassword(auth, emailFor(username), password);
+
+        // 2) بيانات المستخدم. لو فشلت، الحساب الناقص بيتمسح عشان الاسم والرقم يفضلوا متاحين
+        try {
+          await saveNewUser(user, username, phone);
+        } catch (error) {
+          await deleteUser(user).catch(() => {});
+          throw error.code === "permission-denied"
+            ? new AppError("رقم التليفون ده مسجل بالفعل")
+            : error;
+        }
+
+        // 3) كود الاسترجاع. لو فشل، الحساب اتعمل وهيتكمل أول ما يسجل دخول
+        try {
+          await issueRecoveryCode(user, "chat");
+        } catch {
+          await signOut(auth).catch(() => {});
+          switchTab("login");
+          $("login-error").textContent = "الحساب اتعمل. سجّل دخول عشان نكمّل كود الاسترجاع";
+        }
+      } catch (error) {
+        err.textContent = friendlyError(error);
+      } finally {
+        setBusy($("signup-btn"), false);
+      }
+    });
+
+    // ====== نسيت كلمة السر ======
+    // تنسيق كود الاسترجاع وهو بيتكتب: XXXXX-XXXXX
+    $("forgot-code").addEventListener("input", (e) => {
+      const raw = e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 10);
+      e.target.value = raw.length > 5 ? `${raw.slice(0, 5)}-${raw.slice(5)}` : raw;
+    });
+
+    $("forgot-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const err = $("forgot-error");
+      err.textContent = "";
+
+      const phone = normalizePhone($("forgot-phone").value);
+      const code = $("forgot-code").value.trim();
+      const newPassword = $("forgot-password").value;
+
+      if (!PHONE_RE.test(phone)) {
+        err.textContent = "رقم التليفون مش صح";
+        return;
+      }
+      if (!code) {
+        err.textContent = "اكتب كود الاسترجاع";
+        return;
+      }
+      if (newPassword.length < 6) {
+        err.textContent = "كلمة السر الجديدة لازم تكون 6 حروف على الأقل";
+        return;
+      }
+
+      setBusy($("forgot-btn"), true);
+      try {
+        const { recoveryCode } = await api("/api/reset-password", {
+          method: "POST",
+          body: { phone, code, newPassword },
+        });
+        $("forgot-form").reset();
+        showRecovery(recoveryCode, "login");
+      } catch (error) {
+        err.textContent = friendlyError(error);
+      } finally {
+        setBusy($("forgot-btn"), false);
+      }
+    });
+  </script>
+</body>
+</html>

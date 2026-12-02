@@ -1,0 +1,276 @@
+rules_version = '2';
+
+// الصق المحتوى ده في Firebase Console → Firestore Database → Rules → Publish
+// السيرفر (firebase-admin) بيتخطى القواعد دي، فالقواعد دي للمتصفح بس.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    // الإيميل الداخلي = اسم المستخدم + @chat.elkayal.app
+    function isOwner(username) {
+      return signedIn() && request.auth.token.email == username + '@chat.elkayal.app';
+    }
+
+    // صاحب المستند بالـ uid (بيشتغل لكل طرق الدخول، ومنها البصمة اللي ملهاش إيميل في التوكن)
+    function ownsUser(username) {
+      return signedIn() && get(/databases/$(database)/documents/users/$(username)).data.uid == request.auth.uid;
+    }
+
+    function validPhone(phone) {
+      return phone.matches('^01[0125][0-9]{8}$');
+    }
+
+    function validDisplayName(name) {
+      return name is string && name.size() >= 1 && name.size() <= 30;
+    }
+
+    // الصورة بتتخزن كـ data URL لصورة JPEG صغيرة. الحد 200 ألف حرف
+    function validPhoto(photo) {
+      return photo == null
+        || (photo is string && photo.size() <= 200000 && photo.matches('^data:image/jpeg;base64,[A-Za-z0-9+/]+={0,2}$'));
+    }
+
+    // users/{username}: اسم المستند = اسم المستخدم
+    match /users/{username} {
+      // أي مستخدم مسجّل يقدر يقرأ (عشان يشوف أسماء وصور أصحابه ويبحث)
+      allow read: if signedIn();
+
+      // التسجيل: صاحب الحساب بس، ودوره "user"، ومفيش recoverySetAt.
+      // الرقم مش هنا خالص: بيتخزن في phones بس (السيرفر بس)، عشان أي مستخدم مسجّل ميقدرش يقراه
+      allow create: if isOwner(username)
+        && request.resource.data.keys().hasOnly(['username', 'uid', 'role', 'avatarColor', 'displayName', 'photoURL', 'createdAt', 'lastSeen'])
+        && request.resource.data.username == username
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.role == 'user'
+        && validDisplayName(request.resource.data.displayName)
+        && request.resource.data.createdAt is timestamp;
+
+      // التعديل: الاسم والصورة ولون وآخر ظهور بس.
+      // الرقم واسم المستخدم والدور مش هينفع يتغيروا من المتصفح
+      allow update: if ownsUser(username)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['avatarColor', 'lastSeen', 'displayName', 'photoURL'])
+        && (!('displayName' in request.resource.data) || validDisplayName(request.resource.data.displayName))
+        && (!('photoURL' in request.resource.data) || validPhoto(request.resource.data.photoURL));
+
+      allow delete: if false;
+    }
+
+    // phones/{phone}: إنشاء مرة واحدة بس مع التسجيل. القراءة والتعديل ممنوعين
+    match /phones/{phone} {
+      allow read, update, delete: if false;
+
+      allow create: if signedIn()
+        && validPhone(phone)
+        && request.resource.data.keys().hasOnly(['username', 'uid'])
+        && request.resource.data.uid == request.auth.uid
+        && isOwner(request.resource.data.username);
+    }
+
+    // recovery_codes: مقفولة كليًا على المتصفح. السيرفر بس
+    match /recovery_codes/{username} {
+      allow read, write: if false;
+    }
+
+    // friendships/{pairId}: طلبات الصداقة والأصحاب
+    // pairId = أول uid + "_" + تاني uid (بالترتيب). الحالات: pending / accepted / rejected
+    match /friendships/{pairId} {
+      // قراءة: الأطراف بس (ومسموح بقراءة مستند مش موجود عشان نعرف نبعت طلب)
+      allow get: if signedIn()
+        && (resource == null || request.auth.uid in resource.data.members);
+
+      // القايمة: بتشمل العلاقات اللي المستخدم طرف فيها بس
+      allow list: if signedIn()
+        && request.auth.uid in resource.data.members;
+
+      // إرسال طلب جديد: المرسل هو أحد الطرفين والحالة pending
+      allow create: if signedIn()
+        && request.resource.data.members.size() == 2
+        && request.resource.data.members[0] != request.resource.data.members[1]
+        && pairId == request.resource.data.members[0] + '_' + request.resource.data.members[1]
+        && request.auth.uid in request.resource.data.members
+        && request.resource.data.requestedBy == request.auth.uid
+        && request.resource.data.status == 'pending'
+        && request.resource.data.keys().hasOnly(['members', 'names', 'requestedBy', 'status', 'createdAt', 'updatedAt'])
+        && request.resource.data.names.keys().hasOnly(request.resource.data.members);
+
+      allow update: if signedIn()
+        && request.auth.uid in resource.data.members
+        && request.resource.data.members == resource.data.members
+        && request.resource.data.names == resource.data.names
+        && request.resource.data.keys().hasOnly(['members', 'names', 'requestedBy', 'status', 'createdAt', 'updatedAt'])
+        && (
+          // إعادة الإرسال بعد الرفض: أي طرف يقدر يبعت طلب تاني
+          (resource.data.status == 'rejected'
+            && request.resource.data.status == 'pending'
+            && request.resource.data.requestedBy == request.auth.uid)
+          ||
+          // القبول أو الرفض: الطرف اللي الطلب اتبعتله بس
+          (resource.data.status == 'pending'
+            && resource.data.requestedBy != request.auth.uid
+            && request.resource.data.requestedBy == resource.data.requestedBy
+            && (request.resource.data.status == 'accepted' || request.resource.data.status == 'rejected'))
+        );
+
+      allow delete: if false;
+    }
+
+    // الرسالة الصوتية: الصوت base64 جوه الرسالة، بصيغة معروفة، ومدة من ثانية لدقيقتين، وحجم تحت الحد
+    function validAudio(a) {
+      return a is map
+        && a.keys().hasOnly(['mime', 'data', 'duration'])
+        && a.mime is string && a.mime.matches('^audio/(webm|mp4|ogg)(;.*)?$')
+        && a.data is string && a.data.size() > 0 && a.data.size() <= 600000
+        && a.duration is number && a.duration >= 1 && a.duration <= 120;
+    }
+
+    // ====== المحادثات الفردية (المرحلة 2) ======
+    // الصداقة لازم تكون مقبولة (accepted) عشان نكتب أي حاجة. chatId = pairId بتاع الصداقة
+
+    // الصداقة بين الطرفين مقبولة
+    function friendsAccepted(chatId) {
+      return exists(/databases/$(database)/documents/friendships/$(chatId))
+        && get(/databases/$(database)/documents/friendships/$(chatId)).data.status == 'accepted';
+    }
+
+    // المستخدم عضو في المحادثة (بيقرا المحادثة نفسها)
+    function isChatMember(chatId) {
+      return signedIn()
+        && request.auth.uid in get(/databases/$(database)/documents/chats/$(chatId)).data.members;
+    }
+
+    // chats/{chatId}: مستند المحادثة وعداداتها ومعاينة آخر رسالة
+    match /chats/{chatId} {
+      // قراءة: الأعضاء بس (ومسموح بقراءة مستند مش موجود عشان نعرف نعمل المحادثة أول مرة)
+      allow get: if signedIn()
+        && (resource == null || request.auth.uid in resource.data.members);
+
+      // القايمة: المحادثات اللي أنا عضو فيها بس
+      allow list: if signedIn()
+        && request.auth.uid in resource.data.members;
+
+      // إنشاء: بين صاحبين أصحاب بالفعل، والـ ID = pairId
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly(['type', 'members', 'memberUsernames', 'createdBy', 'createdAt', 'lastMessage', 'lastMessageAt', 'unread'])
+        && request.resource.data.type == 'direct'
+        && request.resource.data.members.size() == 2
+        && request.resource.data.members[0] != request.resource.data.members[1]
+        && chatId == request.resource.data.members[0] + '_' + request.resource.data.members[1]
+        && request.auth.uid in request.resource.data.members
+        && request.resource.data.createdBy == request.auth.uid
+        && friendsAccepted(chatId);
+
+      // التحديث: بيتعمل من الرسايل (آخر رسالة والعدادات) بس
+      allow update: if signedIn()
+        && request.auth.uid in resource.data.members
+        && friendsAccepted(chatId)
+        && request.resource.data.members == resource.data.members
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['lastMessage', 'lastMessageAt', 'unread'])
+        && request.resource.data.unread is map
+        // آخر رسالة لازم تكون باسمي أنا (مينفعش أنتحل صاحبي)
+        && (
+          request.resource.data.diff(resource.data).affectedKeys().hasAny(['lastMessage', 'lastMessageAt']) == false
+          || request.resource.data.lastMessage.senderUid == request.auth.uid
+        );
+
+      allow delete: if false;
+
+      // messages/{messageId}: الرسايل
+      match /messages/{messageId} {
+        allow read: if isChatMember(chatId);
+
+        // إرسال رسالة: باسمي، نص من 1 لحد 2000 حرف أو رسالة صوتية، وقت السيرفر
+        allow create: if isChatMember(chatId)
+          && friendsAccepted(chatId)
+          && request.resource.data.keys().hasOnly(['senderUid', 'text', 'replyTo', 'createdAt', 'deletedFor', 'audio'])
+          && request.resource.data.senderUid == request.auth.uid
+          && request.resource.data.text is string
+          && (
+            // رسالة نص: من 1 لحد 2000 حرف
+            (!('audio' in request.resource.data)
+              && request.resource.data.text.size() >= 1
+              && request.resource.data.text.size() <= 2000)
+            ||
+            // رسالة صوتية: النص فاضي، والصوت متسجل بالشكل الصح
+            (request.resource.data.text == ''
+              && ('audio' in request.resource.data)
+              && validAudio(request.resource.data.audio))
+          )
+          && request.resource.data.createdAt == request.time
+          && request.resource.data.deletedFor.size() == 0
+          && (request.resource.data.replyTo == null || request.resource.data.replyTo is map);
+
+        // تعديل: صاحب الرسالة بس، ونص بس، وخلال 15 دقيقة من الإرسال
+        allow update: if isChatMember(chatId)
+          && friendsAccepted(chatId)
+          && resource.data.senderUid == request.auth.uid
+          && resource.data.get('deletedAll', false) != true
+          && resource.data.get('audio', null) == null
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['text', 'editedAt'])
+          && request.resource.data.text is string
+          && request.resource.data.text.size() >= 1
+          && request.resource.data.text.size() <= 2000
+          && request.resource.data.editedAt == request.time
+          && request.time < resource.data.createdAt + duration.value(15, 'm');
+
+        // امسحها عند الجميع: صاحب الرسالة بس، النص بيتفضّى، ومتبقاش تتعدّل ولا تتمسح تاني
+        allow update: if isChatMember(chatId)
+          && friendsAccepted(chatId)
+          && resource.data.senderUid == request.auth.uid
+          && resource.data.get('deletedAll', false) != true
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['deletedAll', 'text', 'audio'])
+          && request.resource.data.deletedAll == true
+          && request.resource.data.text == ''
+          && request.resource.data.get('audio', null) == null;
+
+        // مسح عندي: أي عضو يضيف نفسه لـ deletedFor بس (الرسالة بتفضل عند الطرف التاني)
+        allow update: if isChatMember(chatId)
+          && friendsAccepted(chatId)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['deletedFor'])
+          && request.resource.data.deletedFor is list
+          // بالظبط القديم + اسمي في الآخر: مينفعش أضيف اسم صاحبي وأخفي الرسالة عنه
+          && request.resource.data.deletedFor == resource.data.deletedFor.concat([request.auth.uid]);
+
+        allow delete: if false;
+      }
+
+      // state/{uid}: حالة كل طرف (آخر قراءة، وبيكتب دلوقتي). كل طرف بيكتب في مستنده بس
+      match /state/{uid} {
+        allow read: if isChatMember(chatId);
+
+        allow create, update: if isChatMember(chatId)
+          && friendsAccepted(chatId)
+          && request.auth.uid == uid
+          && request.resource.data.keys().hasOnly(['lastReadAt', 'typingAt'])
+          && (!('lastReadAt' in request.resource.data) || request.resource.data.lastReadAt == request.time)
+          && (!('typingAt' in request.resource.data) || request.resource.data.typingAt == null || request.resource.data.typingAt == request.time);
+
+        allow delete: if false;
+      }
+    }
+
+    // pushTokens/{uid}: مفاتيح الإشعارات لأجهزة الشخص. الكتابة لصاحبها بس، والقراءة للسيرفر بس
+    match /pushTokens/{uid} {
+      allow read, delete: if false;
+
+      allow create, update: if signedIn()
+        && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['tokens', 'updatedAt'])
+        && request.resource.data.tokens is list
+        && request.resource.data.tokens.size() <= 20
+        && request.resource.data.updatedAt == request.time;
+    }
+
+    // passkeys/{credId} و passkeyChallenges/{id}: البصمات والتحديات. السيرفر بس (بيتخطى القواعد)
+    match /passkeys/{credId} {
+      allow read, write: if false;
+    }
+    match /passkeyChallenges/{id} {
+      allow read, write: if false;
+    }
+
+    // أي حاجة مش مذكورة هنا مقفولة (الصور والمجموعات في المرحلة 3)
+  }
+}
